@@ -369,23 +369,19 @@ bot.command(['xatolar_fayl', 'tekshirilmaganlar'], async (ctx) => {
   if (!isAdmin(ctx)) return;
   const list = store.getAllFailedOrPending();
   if (list.length === 0) return ctx.reply('Baholanmagan esse yo\'q.');
-  const text = list
-    .map((s, i) => `=== ${i + 1}. ${s.fullName || 'Nomsiz'} ${s.username || ''} (ID: ${s.userId}) ===\nMavzu: ${s.topic}\n\n${s.essayText}\n`)
-    .join('\n\n');
-  // Har bir esseni alohida xabar qilib ham yuboramiz (1-qism: sarlavha, keyin matn bo'laklari)
-  for (let i = 0; i < list.length; i++) {
-    const sub = list[i];
-    const head = `${i + 1}/${list.length} — ${sub.fullName || 'Nomsiz'} ${sub.username || ''}\nMavzu: ${sub.topic}`;
-    const chunks = splitLongText(`${head}\n\n${sub.essayText}`);
-    for (const chunk of chunks) {
-      await ctx.reply(chunk);
-      await sleep(400);
-    }
+  const BATCH = 30; // bitta faylga 30 tadan esse
+  const total = Math.ceil(list.length / BATCH);
+  for (let p = 0; p < total; p++) {
+    const slice = list.slice(p * BATCH, (p + 1) * BATCH);
+    const text = slice
+      .map((s, k) => `=== ${p * BATCH + k + 1}. ${s.fullName || 'Nomsiz'} ${s.username || ''} (ID: ${s.userId}) ===\nMavzu: ${s.topic}\n\n${s.essayText}\n`)
+      .join('\n\n');
+    await ctx.replyWithDocument(
+      { source: Buffer.from(text, 'utf8'), filename: `esselar-${p + 1}-qism.txt` },
+      { caption: `${p + 1}/${total}-qism: ${p * BATCH + 1}–${p * BATCH + slice.length}-esselar (jami ${list.length} ta)` }
+    );
+    await sleep(500);
   }
-  await ctx.replyWithDocument(
-    { source: Buffer.from(text, 'utf8'), filename: 'baholanmagan-esselar.txt' },
-    { caption: `${list.length} ta baholanmagan esse` }
-  );
 });
 
 bot.command('xatolar', async (ctx) => {
