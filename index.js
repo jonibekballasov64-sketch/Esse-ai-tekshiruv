@@ -365,13 +365,23 @@ bot.action(/^retry_(.+)$/, async (ctx) => {
 });
 
 // Admin: baholanmagan esselarni bitta matn fayl qilib oladi
-bot.command('xatolar_fayl', async (ctx) => {
+bot.command(['xatolar_fayl', 'tekshirilmaganlar'], async (ctx) => {
   if (!isAdmin(ctx)) return;
   const list = store.getAllFailedOrPending();
   if (list.length === 0) return ctx.reply('Baholanmagan esse yo\'q.');
   const text = list
     .map((s, i) => `=== ${i + 1}. ${s.fullName || 'Nomsiz'} ${s.username || ''} (ID: ${s.userId}) ===\nMavzu: ${s.topic}\n\n${s.essayText}\n`)
     .join('\n\n');
+  // Har bir esseni alohida xabar qilib ham yuboramiz (1-qism: sarlavha, keyin matn bo'laklari)
+  for (let i = 0; i < list.length; i++) {
+    const sub = list[i];
+    const head = `${i + 1}/${list.length} — ${sub.fullName || 'Nomsiz'} ${sub.username || ''}\nMavzu: ${sub.topic}`;
+    const chunks = splitLongText(`${head}\n\n${sub.essayText}`);
+    for (const chunk of chunks) {
+      await ctx.reply(chunk);
+      await sleep(400);
+    }
+  }
   await ctx.replyWithDocument(
     { source: Buffer.from(text, 'utf8'), filename: 'baholanmagan-esselar.txt' },
     { caption: `${list.length} ta baholanmagan esse` }
