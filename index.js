@@ -364,6 +364,20 @@ bot.action(/^retry_(.+)$/, async (ctx) => {
   await runEvaluation(sub.id, sub.topic, sub.essayText, userLabel);
 });
 
+// Admin: baholanmagan esselarni bitta matn fayl qilib oladi
+bot.command('xatolar_fayl', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const list = store.getAllFailedOrPending();
+  if (list.length === 0) return ctx.reply('Baholanmagan esse yo\'q.');
+  const text = list
+    .map((s, i) => `=== ${i + 1}. ${s.fullName || 'Nomsiz'} ${s.username || ''} (ID: ${s.userId}) ===\nMavzu: ${s.topic}\n\n${s.essayText}\n`)
+    .join('\n\n');
+  await ctx.replyWithDocument(
+    { source: Buffer.from(text, 'utf8'), filename: 'baholanmagan-esselar.txt' },
+    { caption: `${list.length} ta baholanmagan esse` }
+  );
+});
+
 bot.command('xatolar', async (ctx) => {
   if (!isAdmin(ctx)) return;
   const stuck = store.getAllFailedOrPending();
