@@ -118,7 +118,9 @@ function getAllFailedOrPending() {
 
 // /jamlash uchun: hali jamlanmagan esselar (all=true bo'lsa — hammasi)
 function getUncollected(all = false) {
-  return submissions.filter((s) => all || !s.collected);
+  // Eski (13.12.2026 gacha) esselar qo'lda tekshirib bo'lingan — ular kirmaydi
+  const FROM = '2026-12-13';
+  return submissions.filter((s) => all || (!s.collected && (s.date || '') >= FROM));
 }
 
 function markCollected(ids) {
