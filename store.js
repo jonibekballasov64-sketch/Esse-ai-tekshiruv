@@ -116,6 +116,19 @@ function getAllFailedOrPending() {
   return submissions.filter((s) => s.status === 'failed' || s.status === 'pending');
 }
 
+// /jamlash uchun: hali jamlanmagan esselar (all=true bo'lsa — hammasi)
+function getUncollected(all = false) {
+  return submissions.filter((s) => all || !s.collected);
+}
+
+function markCollected(ids) {
+  const idSet = new Set(ids);
+  submissions.forEach((s) => {
+    if (idSet.has(s.id)) s.collected = true;
+  });
+  save();
+}
+
 function markFinalized(ids) {
   const idSet = new Set(ids);
   submissions.forEach((s) => {
@@ -125,6 +138,8 @@ function markFinalized(ids) {
 }
 
 module.exports = {
+  getUncollected,
+  markCollected,
   todayStr,
   hasSubmittedToday,
   addSubmission,

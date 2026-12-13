@@ -7,7 +7,9 @@ const { buildExcelReport } = require('./report');
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const GROUP_ID = process.env.GROUP_ID; // a'zolikni tekshirish guruhi
-const ESSE_GROUP_ID = process.env.ESSE_GROUP_ID; // natijalar e'lon qilinadigan esse guruhi
+const ESSE_GROUP_ID = process.env.ESSE_GROUP_ID;
+// MANUAL_MODE=1 — esselar AI bilan baholanmaydi, faqat adminga yuboriladi va /jamlash orqali yig'iladi
+const MANUAL_MODE = process.env.MANUAL_MODE === '1'; // natijalar e'lon qilinadigan esse guruhi
 const ADMIN_ID = process.env.ADMIN_ID;
 
 if (!BOT_TOKEN || !GROUP_ID || !ADMIN_ID) {
@@ -384,6 +386,32 @@ bot.command(['xatolar_fayl', 'tekshirilmaganlar'], async (ctx) => {
   }
 });
 
+// Admin: esselarni 25 tadan alohida text fayllarga yig'ib beradi
+// /jamlash — hali jamlanmaganlar; /jamlash hammasi — barcha esselar
+bot.command('jamlash', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const all = /hammasi/i.test(ctx.message.text);
+  const list = store.getUncollected(all);
+  if (list.length === 0) return ctx.reply("Yangi (jamlanmagan) esse yo'q. Hammasini qayta olish uchun: /jamlash hammasi");
+  const BATCH = 25;
+  const sana = store.todayStr();
+  const total = Math.ceil(list.length / BATCH);
+  for (let p = 0; p < total; p++) {
+    const slice = list.slice(p * BATCH, (p + 1) * BATCH);
+    const text = slice
+      .map((s, k) =>
+        `=== ${p * BATCH + k + 1}. ${s.fullName || 'Nomsiz'} ${s.username || ''} (ID: ${s.userId}) ===\n` +
+        `Mavzu: ${s.topic}\n\n${s.essayText}\n`)
+      .join('\n\n');
+    await ctx.replyWithDocument(
+      { source: Buffer.from(text, 'utf8'), filename: `${p + 1}-fayl ${sana}.txt` },
+      { caption: `${p + 1}-fayl · ${sana} · ${slice.length} ta esse (${p * BATCH + 1}–${p * BATCH + slice.length}, jami ${list.length})` }
+    );
+    await sleep(600);
+  }
+  store.markCollected(list.map((s) => s.id));
+});
+
 bot.command('xatolar', async (ctx) => {
   if (!isAdmin(ctx)) return;
   const stuck = store.getAllFailedOrPending();
@@ -527,6 +555,22 @@ bot.on('text', async (ctx) => {
 async function runEvaluation(submissionId, topic, essayText, userLabel) {
   const sub = store.getSubmission(submissionId);
   if (!sub) return;
+
+  // QO'LDA TEKSHIRISH rejimi: AI chaqirilmaydi, esse ism bilan adminga to'liq yuboriladi
+  if (MANUAL_MODE) {
+    const head =
+      `📥 <b>Yangi esse</b>\n👤 ${escapeHtml(sub.fullName || 'Nomsiz')} ${escapeHtml(sub.username || '')}\n🆔 ID: ${sub.userId}\n` +
+      `📌 <b>Mavzu:</b> ${escapeHtml(topic)}\n\n📝 <b>Esse matni:</b>\n\n`;
+    try {
+      for (const chunk of splitLongText(head + escapeHtml(essayText))) {
+        await bot.telegram.sendMessage(ADMIN_ID, chunk, { parse_mode: 'HTML' });
+        await sleep(300);
+      }
+    } catch (e) {
+      console.error('Adminga esse yuborishda xato:', e.message);
+    }
+    return;
+  }
 
   try {
     const evaluation = await evaluateEssay(topic, essayText);
