@@ -11,6 +11,10 @@ const ESSE_GROUP_ID = process.env.ESSE_GROUP_ID;
 // MANUAL_MODE=1 — esselar AI bilan baholanmaydi, faqat adminga yuboriladi va /jamlash orqali yig'iladi
 const MANUAL_MODE = process.env.MANUAL_MODE === '1'; // natijalar e'lon qilinadigan esse guruhi
 const ADMIN_ID = process.env.ADMIN_ID;
+// Esselar navbatda yig'iladi; navbat shuncha essega yetganda API'ga ketma-ket yuboriladi (kesh arzonlashadi).
+// Natijalar faqat /yakunlash bosilganda e'lon qilinadi.
+const BATCH_SIZE = parseInt(process.env.BATCH_SIZE || '30', 10);
+let queueRunning = false;
 
 if (!BOT_TOKEN || !GROUP_ID || !ADMIN_ID) {
   console.error('BOT_TOKEN, GROUP_ID va ADMIN_ID Railway Variables bo\'limida sozlanishi shart!');
@@ -205,20 +209,60 @@ bot.command('mavzu_ochirish', async (ctx) => {
 
 // ============ ADMIN: Qabulni yakunlash ============
 
-bot.command('yakunlash', async (ctx) => {
-  if (!isAdmin(ctx)) return;
-  if (!ESSE_GROUP_ID) return ctx.reply('⚠️ ESSE_GROUP_ID Railway Variables da sozlanmagan. Natijalar guruhga yuborilmaydi.');
+async function askFinalizeConfirm() {
   const pending = store.getAllUnfinalizedSubmissions();
+  const stuck = store.getAllFailedOrPending();
   if (pending.length === 0) {
-    return ctx.reply('Hozircha yakunlanmagan esse yo\'q — hammasi allaqachon yakunlangan yoki hech kim topshirmagan.');
+    return bot.telegram.sendMessage(ADMIN_ID, "Hozircha yakunlanadigan esse yo'q — hammasi yakunlangan yoki hech kim topshirmagan.");
   }
-  return ctx.reply(
-    `${pending.length} ta esse muvaffaqiyatli baholangan va yakunlashni kutmoqda.\n\nBarchasining natijasini talabgorlarga yuboraman, GURUHGA e'lon qilaman, TOP-3 reyting chiqaraman va hisobot tayyorlayman. Guruhga ${pending.length} ta esse yuborilishi vaqt olishi mumkin (flood-limitdan saqlanish uchun). Davom etaymi?`,
+  let note = '';
+  if (stuck.length > 0) {
+    note = `\n\n⚠️ ${stuck.length} ta esse baholanmadi va e'londa BO'LMAYDI: ${stuck.map((x) => x.fullName).join(', ')}`;
+  }
+  await bot.telegram.sendMessage(
+    ADMIN_ID,
+    `${pending.length} ta esse baholangan va e'lonni kutmoqda.\n\nBarchasining natijasini talabgorlarga yuboraman, GURUHGA e'lon qilaman, TOP-3 reyting chiqaraman va hisobot tayyorlayman. Davom etaymi?${note}`,
     Markup.inlineKeyboard([
       [Markup.button.callback('✅ Ha, yakunlash', 'finalize_confirm')],
       [Markup.button.callback('❌ Bekor qilish', 'finalize_cancel')],
     ])
   );
+  for (const x of stuck) {
+    await bot.telegram
+      .sendMessage(ADMIN_ID, `⚠️ ${escapeHtml(x.fullName)} — xato: ${escapeHtml(x.errorMessage || 'noma\'lum')}`, {
+        parse_mode: 'HTML',
+        ...Markup.inlineKeyboard([[Markup.button.callback("🔄 Qayta urinib ko'rish", `retry_${x.id}`)]]),
+      })
+      .catch(() => {});
+  }
+}
+
+bot.command('yakunlash', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  if (!ESSE_GROUP_ID) return ctx.reply('⚠️ ESSE_GROUP_ID Railway Variables da sozlanmagan. Natijalar guruhga yuborilmaydi.');
+  if (queueRunning) return ctx.reply('⏳ Esselar hozir baholanmoqda. Tugagach o\'zim xabar beraman.');
+
+  const waiting = store.getAllFailedOrPending();
+  if (waiting.length === 0) {
+    return askFinalizeConfirm();
+  }
+
+  const progressMsg = await ctx.reply(`⏳ ${waiting.length} ta esse baholanmoqda... (navbatdagi 30 tagacha bo'lmagan qoldiq)`);
+  // Uzoq ish — handler vaqt chegarasiga tushmasligi uchun orqa fonda ishlaydi
+  processQueue(async (done, total) => {
+    if (done % 5 === 0 && done !== total) {
+      await bot.telegram.editMessageText(ctx.chat.id, progressMsg.message_id, undefined, `⏳ Baholanmoqda: ${done}/${total}`);
+    }
+  })
+    .then(async (r) => {
+      if (r && r.busy) return;
+      await bot.telegram.sendMessage(ADMIN_ID, `✅ Baholash tugadi: ${r.ok} ta muvaffaqiyatli${r.failed ? `, ⚠️ ${r.failed} tasida xato` : ''}.`);
+      await askFinalizeConfirm();
+    })
+    .catch((e) => {
+      console.error('Yakunlashdagi baholashda xato:', e);
+      bot.telegram.sendMessage(ADMIN_ID, `⚠️ Baholashda xato: ${e.message}`).catch(() => {});
+    });
 });
 
 bot.action('finalize_cancel', async (ctx) => {
@@ -362,8 +406,8 @@ bot.action(/^retry_(.+)$/, async (ctx) => {
     return ctx.reply('Bu esse allaqachon muvaffaqiyatli baholangan.');
   }
   await ctx.reply('⏳ Qayta urinilmoqda...');
-  const userLabel = sub.username ? `${sub.fullName} (${sub.username})` : sub.fullName;
-  await runEvaluation(sub.id, sub.topic, sub.essayText, userLabel);
+  const okRetry = await evaluateAndStore(sub);
+  await ctx.reply(okRetry ? `✅ ${sub.fullName} essesi baholandi.` : `⚠️ ${sub.fullName} essesi yana baholanmadi: ${store.getSubmission(sub.id).errorMessage}`);
 });
 
 // Admin: baholanmagan esselarni bitta matn fayl qilib oladi
@@ -572,48 +616,53 @@ async function runEvaluation(submissionId, topic, essayText, userLabel) {
     return;
   }
 
+  // Esse navbatga qo'shildi. Navbat BATCH_SIZE ga yetsa, hammasi API'ga ketma-ket yuboriladi.
+  // Adminga esse bo'yicha alohida xabar yuborilmaydi — natijalar /yakunlash bosilganda e'lon qilinadi.
+  const waiting = store.getAllFailedOrPending().filter((x) => x.status === 'pending').length;
+  if (waiting >= BATCH_SIZE) {
+    processQueue()
+      .then((r) => {
+        if (!r || r.busy) return;
+        return bot.telegram.sendMessage(
+          ADMIN_ID,
+          `✅ ${r.ok} ta esse baholandi${r.failed ? `, ⚠️ ${r.failed} tasida xato (yakunlashda qayta uriniladi)` : ''}.\nNatijalar /yakunlash bosilganda e'lon qilinadi.`
+        );
+      })
+      .catch((e) => console.error('Navbatni qayta ishlashda xato:', e));
+  }
+}
+
+// Bitta essseni baholab saqlaydi (adminga hech narsa yubormaydi). true/false qaytaradi.
+async function evaluateAndStore(sub) {
   try {
-    const evaluation = await evaluateEssay(topic, essayText);
+    const evaluation = await evaluateEssay(sub.topic, sub.essayText);
     const { text: resultText, total, total75 } = formatEvaluation(evaluation);
-
-    store.updateSubmission(submissionId, {
-      status: 'evaluated',
-      resultText,
-      total,
-      total75,
-      errorMessage: null,
-    });
-
-    const header =
-      `🆕 <b>Yangi esse baholandi</b>\n` +
-      `👤 <b>Foydalanuvchi:</b> ${escapeHtml(userLabel)} (ID: ${sub.userId})\n` +
-      `📌 <b>Mavzu:</b> ${escapeHtml(topic)}\n` +
-      `📊 <b>Natija:</b> ${total} / 24 → <b>${total75} / 75</b>`;
-    await bot.telegram.sendMessage(ADMIN_ID, header, { parse_mode: 'HTML' });
-
-    const essayMsg = `📝 <b>Esse matni</b> (${escapeHtml(userLabel)}):\n\n${escapeHtml(essayText)}`;
-    for (const chunk of splitLongText(essayMsg)) {
-      await bot.telegram.sendMessage(ADMIN_ID, chunk, { parse_mode: 'HTML' });
-    }
-    for (const chunk of splitLongText(resultText)) {
-      await bot.telegram.sendMessage(ADMIN_ID, chunk, { parse_mode: 'HTML' });
-    }
+    store.updateSubmission(sub.id, { status: 'evaluated', resultText, total, total75, errorMessage: null });
+    return true;
   } catch (err) {
-    console.error('Baholashda xato:', err);
-    store.updateSubmission(submissionId, {
-      status: 'failed',
-      errorMessage: err.message,
-    });
-    await bot.telegram
-      .sendMessage(
-        ADMIN_ID,
-        `⚠️ <b>Esse baholanmadi</b> — foydalanuvchi: ${escapeHtml(userLabel)} (ID: ${sub.userId})\n📌 Mavzu: ${escapeHtml(topic)}\n\nXato: ${escapeHtml(err.message)}\n\nEsse matni saqlangan, yo'qolmagan — qayta urinish uchun tugmani bosing.`,
-        {
-          parse_mode: 'HTML',
-          ...Markup.inlineKeyboard([[Markup.button.callback('🔄 Qayta urinib ko\'rish', `retry_${submissionId}`)]]),
-        }
-      )
-      .catch(() => {});
+    console.error('Baholashda xato:', err.message);
+    store.updateSubmission(sub.id, { status: 'failed', errorMessage: err.message });
+    return false;
+  }
+}
+
+// Kutayotgan (va xato bo'lgan) esselarni ketma-ket baholaydi — kesh issiq qoladi.
+async function processQueue(onProgress) {
+  if (queueRunning) return { busy: true };
+  queueRunning = true;
+  try {
+    const list = store.getAllFailedOrPending();
+    let ok = 0;
+    let failed = 0;
+    for (let i = 0; i < list.length; i++) {
+      const done = await evaluateAndStore(list[i]);
+      if (done) ok++;
+      else failed++;
+      if (onProgress) await onProgress(i + 1, list.length).catch(() => {});
+    }
+    return { ok, failed, total: list.length };
+  } finally {
+    queueRunning = false;
   }
 }
 
