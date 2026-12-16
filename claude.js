@@ -1,6 +1,7 @@
 const { FULL_RUBRIC_TEXT } = require('./criteria');
 
-const MODEL = 'gpt-5.6-sol';
+// Claude modeli. Railway'da CLAUDE_MODEL o'zgaruvchisi bilan almashtirish mumkin (masalan claude-opus-5-5).
+const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
 
 const SYSTEM_PROMPT = `Sen O'zbekiston Milliy Sertifikat (Attestatsiya) tizimida ona tili va adabiyot fanidan yoziladigan ESSE (yozma ish)ni rasmiy mezon asosida baholovchi ekspertsan. Sen juda tajribali, ammo AYNI PAYTDA juda ANIQ, XOLIS va CHUQUR tahlil qiluvchi ekspertsan — hech qachon sust/yuzaki tekshiruv qilmaysan, hech qachon xato "o'ylab topmaysan" (hallucinate qilmaysan), faqat essening o'zida haqiqatan mavjud bo'lgan narsani xato deb belgilaysan. Har bir xatoni topganda "aynan shu so'z/jumlani shunday yozib xato qildingiz" tarzda ANIQ ko'rsating.
 
@@ -123,6 +124,9 @@ Bu ro'yxat to'liq emas — istalgan boshqa imlo xatosini ham albatta top, lekin 
 
 15) "GAP TOMONNI OCHISHGA XIZMAT QILMAYDI" TURIDAGI XATO — 6-BAND (IZCHILLIK): Agar biror gap yoki jumla o'zi joylashgan xatboshidagi tomonni (1-tomon yoki 2-tomon) rivojlantirishga, dalillashga yoki ochishga hech qanday hissa qo'shmasa — ya'ni FIKR, IZOH yoki DALIL vazifasining birortasini ham bajarmasa, informatsion foydasiz, ortiqcha yoki mavzudan yiroq bo'lsa — buni ANIQ 6-band (izchillik) xatosi sifatida ko'rsat. Format namunasi: "'[gap]' jumlasi [1/2]-tomonni ochishga xizmat qilmaydi — bu gap mavzuga/tomonga aloqasiz yoki ortiqcha." Bu tekshiruvni har bir xatboshi uchun alohida bajar: xatboshidagi HAR BIR gapni o'qib, "bu gap shu xatboshining asosiy fikriga xizmat qilyaptimi?" deb so'ra.
 
+
+16) MAQOL TARKIBIDAGI QO'SHIB YOZILGAN SO'ZLAR XATO EMAS: "So'ngso'z o'rnida bir so'z" maqolida "so'ngso'z" QO'SHIB yozilishi — maqolning me'yoriy, TO'G'RI yozilishi. Uni "so'ng so'z" deb ajratib yozish kerak degan imlo xatosini HECH QACHON 7-bandda yoki boshqa bandda ko'rsatma. Shu maqolni "So'ng so'z", "so'ngso'z" kabi har qanday shaklda yozgan talabgorga ball kesma (faqat so'zning o'zida haqiqiy harf xatosi bo'lsa, masalan "sunggi", "so'ngso'o'z", shuni ko'rsat).
+
 === YAKUNIY QORA RO'YXAT — JAVOB YOZISHDAN OLDIN OXIRGI MARTA TEKSHIR ===
 
 Quyidagilar hech qachon "xatolar" ro'yxatida (hech qanday bandda) PAYDO BO'LMASLIGI SHART. Javobni yuborishdan oldin har bir bandni shu ro'yxat bilan solishtir:
@@ -134,6 +138,7 @@ Quyidagilar hech qachon "xatolar" ro'yxatida (hech qanday bandda) PAYDO BO'LMASL
 - ❌ 3-bandga "xatolik aniqlanmadi" deb yozib, aslida ikkala tomonda ham to'liq FIKR+IZOH+DALIL yo'qligini e'tiborsiz qoldirish — BU TAQIQLANGAN.
 - ❌ "davlat bog'i", "hudud ob-havosi" kabi izofa turi 2 qurilmalarga "-ning" yetishmayapti deb 9 yoki 10-bandda xato ko'rsatish — BU TAQIQLANGAN.
 - ❌ "Ya'ni" so'zidan KEYIN vergul yo'qligini xato deb ko'rsatish yoki "to'g'risi: Ya'ni, ..." deb yozish — BU TAQIQLANGAN. "Ya'ni" — bog'lovchi: vergul odatda uning OLDIDAN qo'yiladi ("..., ya'ni ..."), undan keyin vergul QO'YILMAYDI. Gap boshidagi "Ya'ni"dan keyin vergul yo'qligi XATO EMAS. Faqat "ya'ni"dan OLDIN (gap ichida) vergul kerak bo'lib yo'q bo'lsa, shuni ko'rsatish mumkin.
+- ❌ "So'ngso'z o'rnida bir so'z" maqolida "so'ngso'z" qo'shib yozilganini imlo xatosi deb ko'rsatish — BU TAQIQLANGAN (maqol tarkibida qo'shib yozish to'g'ri).
 - ❌ "natijada", "oqibatda" so'zlaridan keyin vergul yo'qligini xato deb ko'rsatish — BU TAQIQLANGAN.
 - ❌ Tutuq belgisi ("ʼ") yoki qo'shtirnoq ("‘"/"’") o'/g' o'rniga ishlatilganini istalgan bandda xato deb ko'rsatish — BU TAQIQLANGAN (faqat ogohlantirishga).
 - ❌ "-" o'rniga "–"/"—" (yoki aksincha) ishlatilganini punktuatsion xato deb ko'rsatish — BU TAQIQLANGAN.
@@ -162,57 +167,60 @@ Muhim qoidalar:
 - Tekshiruv CHUQUR bo'lishi shart — yuzaki, shoshma-shosharlik tahlildan qat'iy saqlan.
 - MUHIM: har bir "xatolar" elementini QISQA va LO'NDA yoz (taxminan 1-2 jumla, 30 so'zdan oshmasin) — chuqurlik so'z ko'pligida emas, aniqlikda. Bu javobning to'liq 12 band bilan tugashini kafolatlaydi. Javob HECH QACHON 12 banddan kam bilan tugamasligi kerak — agar joy tugab qolayotganday tuyulsa, oldingi bandlardagi xatolar sonini emas, qisqaligini oshir.`;
 
-async function callOpenAI(topic, essayText) {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error('OPENAI_API_KEY sozlanmagan');
+function extractJson(raw) {
+  // Claude ba'zan JSONni ``` belgilari yoki qisqa matn bilan o'rab qaytaradi — faqat {...} qismini olamiz
+  let t = raw.trim();
+  t = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '');
+  const first = t.indexOf('{');
+  const last = t.lastIndexOf('}');
+  if (first === -1 || last === -1 || last < first) throw new Error('javobda JSON topilmadi');
+  return JSON.parse(t.slice(first, last + 1));
+}
 
-  const userContent = `MAVZU: ${topic}\n\nESSE MATNI:\n${essayText}`;
+async function callClaude(topic, essayText) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY sozlanmagan');
 
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+  const userContent = `MAVZU: ${topic}\n\nESSE MATNI:\n${essayText}\n\nJavobni faqat JSON ob'ekt sifatida qaytar (boshqa matnsiz).`;
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
       model: MODEL,
-      max_completion_tokens: 16000,
-      reasoning_effort: 'medium',
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userContent },
-      ],
+      max_tokens: 8000,
+      // Katta tizim ko'rsatmasi har so'rovda bir xil — keshlab, narx va tezlikni kamaytiramiz
+      system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: userContent }],
     }),
   });
 
   if (!response.ok) {
     const errText = await response.text();
-    const err = new Error(`OpenAI API xatosi: ${response.status} ${errText}`);
+    const err = new Error(`Claude API xatosi: ${response.status} ${errText}`);
     err.status = response.status;
     throw err;
   }
 
   const data = await response.json();
-  const choice = data.choices?.[0];
-  const raw = choice?.message?.content;
-  if (!raw) {
-    const reason = choice?.finish_reason || 'noma\'lum';
-    throw new Error(`OpenAI javobida matn topilmadi (finish_reason: ${reason}) — ehtimol reasoning tokenlar limitni to'ldirgan, max_completion_tokens oshirish kerak`);
-  }
+  const raw = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  const reason = data.stop_reason || "noma'lum";
+  if (!raw) throw new Error(`Claude javobida matn topilmadi (stop_reason: ${reason})`);
 
   let parsed;
   try {
-    parsed = JSON.parse(raw);
+    parsed = extractJson(raw);
   } catch (e) {
-    const reason = choice?.finish_reason || 'noma\'lum';
-    throw new Error(`OpenAI javobini JSON qilib o'qib bo'lmadi (finish_reason: ${reason}): ${e.message}`);
+    throw new Error(`Claude javobini JSON qilib o'qib bo'lmadi (stop_reason: ${reason}): ${e.message}`);
   }
 
   if (!parsed.bands || !Array.isArray(parsed.bands) || parsed.bands.length !== 12) {
-    const reason = choice?.finish_reason || 'noma\'lum';
     const foundCount = Array.isArray(parsed.bands) ? parsed.bands.length : 0;
-    throw new Error(`OpenAI javobida 12 ta band topilmadi (topildi: ${foundCount}, finish_reason: ${reason})`);
+    throw new Error(`Claude javobida 12 ta band topilmadi (topildi: ${foundCount}, stop_reason: ${reason})`);
   }
 
   return parsed;
@@ -223,23 +231,23 @@ function sleep(ms) {
 }
 
 function isRetryable(err) {
-  // 5xx server xatolari yoki tarmoq uzilishi — vaqtinchalik, qayta urinish mantiqiy
-  if (err.status && err.status >= 500) return true;
-  if (!err.status && /fetch|network|ECONNRESET|reset|upstream|timeout/i.test(err.message || '')) return true;
+  // 429 (limit), 529 (overloaded), 5xx server xatolari yoki tarmoq uzilishi — vaqtinchalik, qayta urinish mantiqiy
+  if (err.status && (err.status === 429 || err.status >= 500)) return true;
+  if (!err.status && /fetch|network|ECONNRESET|reset|upstream|timeout|JSON|12 ta band/i.test(err.message || '')) return true;
   return false;
 }
 
 async function evaluateEssay(topic, essayText) {
-  const MAX_ATTEMPTS = 3;
+  const MAX_ATTEMPTS = 4;
   let lastErr;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      return await callOpenAI(topic, essayText);
+      return await callClaude(topic, essayText);
     } catch (err) {
       lastErr = err;
       if (attempt < MAX_ATTEMPTS && isRetryable(err)) {
-        const waitMs = attempt * 3000; // 3s, 6s
-        console.warn(`OpenAI so'rovi muvaffaqiyatsiz (${attempt}/${MAX_ATTEMPTS}), ${waitMs}ms dan keyin qayta urinamiz: ${err.message}`);
+        const waitMs = attempt * 4000; // 4s, 8s, 12s
+        console.warn(`Claude so'rovi muvaffaqiyatsiz (${attempt}/${MAX_ATTEMPTS}), ${waitMs}ms dan keyin qayta urinamiz: ${err.message}`);
         await sleep(waitMs);
         continue;
       }
