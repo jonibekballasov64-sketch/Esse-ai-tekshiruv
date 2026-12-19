@@ -167,6 +167,23 @@ Muhim qoidalar:
 - Tekshiruv CHUQUR bo'lishi shart — yuzaki, shoshma-shosharlik tahlildan qat'iy saqlan.
 - MUHIM: har bir "xatolar" elementini QISQA va LO'NDA yoz (taxminan 1-2 jumla, 30 so'zdan oshmasin) — chuqurlik so'z ko'pligida emas, aniqlikda. Bu javobning to'liq 12 band bilan tugashini kafolatlaydi. Javob HECH QACHON 12 banddan kam bilan tugamasligi kerak — agar joy tugab qolayotganday tuyulsa, oldingi bandlardagi xatolar sonini emas, qisqaligini oshir.`;
 
+// 1 million token narxi (USD). Noma'lum model — Sonnet narxi deb olinadi.
+function priceFor(model) {
+  if (/opus/i.test(model)) return { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 };
+  if (/haiku/i.test(model)) return { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 };
+  return { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 };
+}
+
+function calcUsage(u) {
+  const p = priceFor(MODEL);
+  const input = u.input_tokens || 0;
+  const output = u.output_tokens || 0;
+  const cacheWrite = u.cache_creation_input_tokens || 0;
+  const cacheRead = u.cache_read_input_tokens || 0;
+  const costUsd = (input * p.input + output * p.output + cacheWrite * p.cacheWrite + cacheRead * p.cacheRead) / 1e6;
+  return { input, output, cacheWrite, cacheRead, costUsd };
+}
+
 function extractJson(raw) {
   // Claude ba'zan JSONni ``` belgilari yoki qisqa matn bilan o'rab qaytaradi — faqat {...} qismini olamiz
   let t = raw.trim();
@@ -223,6 +240,8 @@ async function callClaude(topic, essayText) {
     throw new Error(`Claude javobida 12 ta band topilmadi (topildi: ${foundCount}, stop_reason: ${reason})`);
   }
 
+  // Sarfni hisoblash uchun token ma'lumoti (javobga qo'shiladi, baholashga ta'sir qilmaydi)
+  parsed._usage = calcUsage(data.usage || {});
   return parsed;
 }
 

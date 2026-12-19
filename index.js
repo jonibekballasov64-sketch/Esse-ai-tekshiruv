@@ -221,7 +221,7 @@ async function askFinalizeConfirm() {
   }
   await bot.telegram.sendMessage(
     ADMIN_ID,
-    `${pending.length} ta esse baholangan va e'lonni kutmoqda.\n\nBarchasining natijasini talabgorlarga yuboraman, GURUHGA e'lon qilaman, TOP-3 reyting chiqaraman va hisobot tayyorlayman. Davom etaymi?${note}`,
+    `${pending.length} ta esse baholangan va e'lonni kutmoqda.\n\nBarchasining natijasini talabgorlarga yuboraman, GURUHGA e'lon qilaman, TOP-3 reyting chiqaraman va hisobot tayyorlayman. Davom etaymi?${note}${usageSummary(pending) ? '\n\n' + usageSummary(pending) : ''}`,
     Markup.inlineKeyboard([
       [Markup.button.callback('✅ Ha, yakunlash', 'finalize_confirm')],
       [Markup.button.callback('❌ Bekor qilish', 'finalize_cancel')],
@@ -256,7 +256,7 @@ bot.command('yakunlash', async (ctx) => {
   })
     .then(async (r) => {
       if (r && r.busy) return;
-      await bot.telegram.sendMessage(ADMIN_ID, `✅ Baholash tugadi: ${r.ok} ta muvaffaqiyatli${r.failed ? `, ⚠️ ${r.failed} tasida xato` : ''}.`);
+      await bot.telegram.sendMessage(ADMIN_ID, `✅ Baholash tugadi: ${r.ok} ta muvaffaqiyatli${r.failed ? `, ⚠️ ${r.failed} tasida xato` : ''}. 💵 $${r.costUsd.toFixed(2)}`);
       await askFinalizeConfirm();
     })
     .catch((e) => {
@@ -382,7 +382,7 @@ bot.action('finalize_confirm', async (ctx) => {
     await bot.telegram.sendDocument(
       ADMIN_ID,
       { source: buffer, filename: `hisobot-${store.todayStr()}.xlsx` },
-      { caption: `📊 ${pending.length} ta esse bo'yicha hisobot` }
+      { caption: `📊 ${pending.length} ta esse bo'yicha hisobot${usageSummary(pending) ? '\n' + usageSummary(pending) : ''}` }
     );
     const failNote = groupFailures.length > 0 ? `\n⚠️ ${groupFailures.length} ta esse guruhga yuborilmadi (yuqoridagi xabarga qarang).` : '';
     await ctx.reply(`✅ Yakunlandi. ${sentCount}/${pending.length} ta natija yuborildi, guruhga e'lon qilindi, TOP-3 chop etildi va hisobot fayli tayyor.${hadTopic ? "\n🧹 Joriy mavzu o'chirildi — yangi mavzu uchun /mavzu bosing." : ''}${failNote}`);
@@ -625,19 +625,28 @@ async function runEvaluation(submissionId, topic, essayText, userLabel) {
         if (!r || r.busy) return;
         return bot.telegram.sendMessage(
           ADMIN_ID,
-          `✅ ${r.ok} ta esse baholandi${r.failed ? `, ⚠️ ${r.failed} tasida xato (yakunlashda qayta uriniladi)` : ''}.\nNatijalar /yakunlash bosilganda e'lon qilinadi.`
+          `✅ ${r.ok} ta esse baholandi${r.failed ? `, ⚠️ ${r.failed} tasida xato (yakunlashda qayta uriniladi)` : ''}. 💵 $${r.costUsd.toFixed(2)}\nNatijalar /yakunlash bosilganda e'lon qilinadi.`
         );
       })
       .catch((e) => console.error('Navbatni qayta ishlashda xato:', e));
   }
 }
 
+// Sarf xulosasi: ro'yxatdagi esselarning jami va o'rtacha narxi
+function usageSummary(list) {
+  const withUsage = list.filter((x) => x.usage && typeof x.usage.costUsd === 'number');
+  if (withUsage.length === 0) return '';
+  const total = withUsage.reduce((a, x) => a + x.usage.costUsd, 0);
+  return `💵 Claude sarfi: $${total.toFixed(2)} (${withUsage.length} ta esse, o'rtacha $${(total / withUsage.length).toFixed(3)})`;
+}
+
 // Bitta essseni baholab saqlaydi (adminga hech narsa yubormaydi). true/false qaytaradi.
 async function evaluateAndStore(sub) {
   try {
     const evaluation = await evaluateEssay(sub.topic, sub.essayText);
+    const usage = evaluation._usage || null;
     const { text: resultText, total, total75 } = formatEvaluation(evaluation);
-    store.updateSubmission(sub.id, { status: 'evaluated', resultText, total, total75, errorMessage: null });
+    store.updateSubmission(sub.id, { status: 'evaluated', resultText, total, total75, errorMessage: null, usage });
     return true;
   } catch (err) {
     console.error('Baholashda xato:', err.message);
@@ -660,7 +669,8 @@ async function processQueue(onProgress) {
       else failed++;
       if (onProgress) await onProgress(i + 1, list.length).catch(() => {});
     }
-    return { ok, failed, total: list.length };
+    const costUsd = list.reduce((a, x) => { const f = store.getSubmission(x.id); return a + (f && f.usage ? f.usage.costUsd : 0); }, 0);
+    return { ok, failed, total: list.length, costUsd };
   } finally {
     queueRunning = false;
   }
